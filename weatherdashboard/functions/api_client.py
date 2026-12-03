@@ -42,3 +42,23 @@ class APIClient:
             raise RuntimeError(
                 f"Erreur HTTP de l'API : {e.response.status_code} - {detail}"
             )
+
+    def download_csv(self, endpoint: str, params: dict | None = None) -> bytes:
+        """Download a CSV export while applying the dashboard authentication."""
+        try:
+            response = requests.get(
+                f"{self.base_url}{endpoint}",
+                params=params,
+                headers={"X-API-Key": self.api_key},
+                timeout=30,
+            )
+            response.raise_for_status()
+            return response.content
+        except requests.exceptions.Timeout as exc:
+            raise ConnectionError("L'export CSV a dépassé le délai de réponse.") from exc
+        except requests.exceptions.ConnectionError as exc:
+            raise ConnectionError("Impossible de joindre l'API d'export.") from exc
+        except requests.exceptions.HTTPError as exc:
+            raise RuntimeError(
+                f"Erreur HTTP de l'API : {exc.response.status_code} - {exc.response.text}"
+            ) from exc
