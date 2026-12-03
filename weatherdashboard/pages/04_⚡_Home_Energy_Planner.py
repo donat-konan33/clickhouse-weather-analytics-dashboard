@@ -18,6 +18,7 @@ from functions.queries import WeatherQueries
 from functions.state import WeatherState
 from functions.constants import WeatherConstants
 from functions.energy import calculate_required_panel_count
+from views.html_theme import apply_html_theme
 
 
 class EnergyConsumptionAdvisor:
@@ -33,6 +34,19 @@ class EnergyConsumptionAdvisor:
         "🍽️ Dishwasher": {"power_w": 1800, "daily_hours": 1.5},
         "🌬️ Cooker Hood": {"power_w": 100, "daily_hours": 2},
         "♨️ Air-to-water Heat Pump": {"power_w": 1500, "daily_hours": 8},
+    }
+
+    PROFILES = {
+        "Minimal": ["💡 LED Bulb (5 W)", "❄️ Refrigerator", "💻 Laptop"],
+        "Standard": [
+            "💡 LED Bulb (5 W)", "❄️ Refrigerator", "📺 Television",
+            "💻 Laptop", "🧺 Washing Machine", "🔥 Microwave",
+        ],
+        "Tout électrique": [
+            "💡 LED Bulb (5 W)", "❄️ Refrigerator", "📺 Television",
+            "💻 Laptop", "🧺 Washing Machine", "🔥 Microwave",
+            "🍽️ Dishwasher", "🌬️ Cooker Hood", "♨️ Air-to-water Heat Pump",
+        ],
     }
 
     def __init__(self):
@@ -90,8 +104,28 @@ class EnergyConsumptionAdvisor:
 
     def energy_prediction(self):
         """Main interface for energy consumption prediction"""
-        st.markdown("### ⚡ Solar Energy Consumption Advisor")
-        st.markdown("Select appliances and discover how long they can run with available solar energy")
+        apply_html_theme(
+            "⚡ Planificateur énergie domestique",
+            "Dimensionnez une installation solaire et mesurez l’autonomie de vos appareils.",
+            "ENERGY PLANNER · ÉVOLUTIF",
+        )
+        st.markdown(
+            """
+<style>
+@media (min-width: 900px) {
+    div[data-testid="stVerticalBlockBorderWrapper"]:has(
+        [class*="st-key-home_energy_live_results"]
+    ) {
+        position: sticky;
+        top: 1rem;
+        align-self: flex-start;
+        z-index: 10;
+    }
+}
+</style>
+""",
+            unsafe_allow_html=True,
+        )
 
         departments = self.constants.department()
         self.state.apply_location_default(
@@ -176,22 +210,6 @@ class EnergyConsumptionAdvisor:
                     total_panel_area_m2,
                 )
 
-                st.markdown("#### ☀️ Estimated solar production")
-                with st.container(border=True):
-                    st.markdown(f"**📍 {energy_data[0]['department']}**")
-                    metric_cols = st.columns(3)
-                    metric_cols[0].metric(
-                        "Daily production",
-                        f"{available_energy:.2f} kWh",
-                    )
-                    metric_cols[1].metric(
-                        "Solar energy density",
-                        f"{energy_density:.2f} kWh/m²",
-                    )
-                    metric_cols[2].metric(
-                        "Peak capacity",
-                        f"{available_capacity:.2f} kWh",
-                    )
             else:
                 st.error("No energy data available for this department")
                 return
@@ -200,89 +218,148 @@ class EnergyConsumptionAdvisor:
             st.error(f"Error loading energy data: {e}")
             return
 
-        st.markdown("#### 🏠 Appliances")
-        st.caption("Select the appliances in your household and set the quantity for each.")
+        st.markdown("#### 🏠 Personnalisez vos équipements")
+        st.caption(
+            "Choisissez un profil de départ, puis ajoutez ou retirez les appareils "
+            "et réglez leur quantité."
+        )
+        profile_col, selection_col = st.columns([1, 2], gap="medium")
+        with profile_col:
+            profile = st.selectbox(
+                "Profil de départ",
+                list(self.PROFILES),
+                index=1,
+                key="home_energy_profile",
+            )
+        if (
+            st.session_state.get("home_energy_profile_applied") != profile
+            or "home_energy_selected_appliances" not in st.session_state
+        ):
+            st.session_state["home_energy_selected_appliances"] = list(
+                self.PROFILES[profile]
+            )
+            st.session_state["home_energy_profile_applied"] = profile
+
+        with selection_col:
+            appliance_names = st.multiselect(
+                "Équipements à inclure",
+                options=list(self.APPLIANCES),
+                key="home_energy_selected_appliances",
+                help="Les profils sont des raccourcis : vous pouvez modifier cette sélection.",
+            )
+
         selected_appliances = {}
-        appliance_cols = st.columns(3)
+        if appliance_names:
+            st.markdown("##### Quantité par équipement")
+            for start in range(0, len(appliance_names), 6):
+                quantity_cols = st.columns(6, gap="small")
+                for col, appliance in zip(
+                    quantity_cols,
+                    appliance_names[start:start + 6],
+                ):
+                    config = self.APPLIANCES[appliance]
+                    daily_kwh = self.get_appliance_daily_consumption(appliance)
+                    with col:
+                        with st.container(border=True):
+                            st.markdown(f"**{appliance}**")
+                            st.caption(
+                                f"{config['power_w']} W · {config['daily_hours']} h/jour "
+                                f"· {daily_kwh:.2f} kWh/j"
+                            )
+                            selected_appliances[appliance] = st.number_input(
+                                "Quantité",
+                                min_value=1,
+                                max_value=100,
+                                value=1,
+                                step=1,
+                                key=f"home_energy_quantity_{appliance}",
+                            )
+        else:
+            st.info("Sélectionnez au moins un équipement pour calculer son autonomie.")
 
-        for idx, (appliance, config) in enumerate(self.APPLIANCES.items()):
-            col = appliance_cols[idx % 3]
-            daily_kwh = (config["power_w"] * config["daily_hours"]) / 1000
-            help_text = (
-                f"{config['power_w']} W × {config['daily_hours']} h "
-                f"= {daily_kwh:.2f} kWh/day per appliance"
-            )
-            with col.container(border=True):
-                is_selected = st.checkbox(
-                    appliance,
-                    help=help_text,
-                    key=f"home_energy_appliance_{idx}",
+        results_df, total_consumption = self.calculate_autonomy(
+            available_energy,
+            selected_appliances,
+        )
+        coverage_days = (
+            available_energy / total_consumption if total_consumption > 0 else 0
+        )
+
+        results_col, chart_col = st.columns([2, 3], gap="large")
+        with results_col:
+            with st.container(border=True, key="home_energy_live_results"):
+                st.markdown("#### 📊 Autonomie en direct")
+                st.markdown(f"**📍 {energy_data[0]['department']}**")
+
+                production_cols = st.columns(2)
+                production_cols[0].metric(
+                    "Production solaire",
+                    f"{available_energy:.2f} kWh/j",
                 )
-                if is_selected:
-                    selected_appliances[appliance] = st.number_input(
-                        "Quantity",
-                        min_value=1,
-                        max_value=100,
-                        value=1,
-                        step=1,
-                        key=f"home_energy_quantity_{idx}",
+                production_cols[1].metric(
+                    "Énergie solaire",
+                    f"{energy_density:.2f} kWh/m²",
+                )
+
+                if selected_appliances:
+                    balance_cols = st.columns(2)
+                    balance_cols[0].metric(
+                        "Consommation sélectionnée",
+                        f"{total_consumption:.2f} kWh/j",
+                    )
+                    balance_cols[1].metric(
+                        "Couverture quotidienne",
+                        f"{coverage_days * 100:.0f}%",
+                        delta="Suffisante" if coverage_days >= 1 else "Insuffisante",
+                    )
+                    st.caption(
+                        f"Puissance de pointe estimée : {available_capacity:.2f} kWh"
+                    )
+                    st.dataframe(
+                        results_df,
+                        use_container_width=True,
+                        hide_index=True,
+                        height=280,
                     )
 
-        if selected_appliances:
-            st.markdown("---")
-            st.markdown("#### 📊 Daily energy balance")
-
-            results_df, total_consumption = self.calculate_autonomy(available_energy, selected_appliances)
-
-            balance_cols = st.columns(3)
-            balance_cols[0].metric(
-                "Selected appliances consumption",
-                f"{total_consumption:.2f} kWh/day",
-            )
-            balance_cols[1].metric(
-                "Estimated production",
-                f"{available_energy:.2f} kWh/day",
-            )
-            if total_consumption > 0:
-                max_days = round(available_energy / total_consumption, 2)
-                balance_cols[2].metric(
-                    "Daily coverage",
-                    f"{max_days * 100:.0f}%",
-                    delta="Sufficient" if max_days >= 1 else "Insufficient",
-                )
-
-            st.dataframe(results_df, use_container_width=True, hide_index=True)
-
-            if total_consumption > available_energy:
-                required_panel_count = calculate_required_panel_count(
-                    total_consumption,
-                    daily_production_per_panel,
-                )
-                if required_panel_count is None:
-                    st.warning(
-                        "No daily solar production is available for this location, "
-                        "so a panel recommendation cannot be calculated."
-                    )
+                    if total_consumption > available_energy:
+                        required_panel_count = calculate_required_panel_count(
+                            total_consumption,
+                            daily_production_per_panel,
+                        )
+                        if required_panel_count is None:
+                            st.warning(
+                                "Aucune production solaire quotidienne n’est disponible "
+                                "pour calculer le nombre de panneaux recommandé."
+                            )
+                        else:
+                            additional_panels = max(
+                                0,
+                                required_panel_count - panel_count,
+                            )
+                            st.warning(
+                                f"Production insuffisante : {required_panel_count} panneaux "
+                                f"estimés au total ({additional_panels} de plus) pour couvrir "
+                                f"{total_consumption:.2f} kWh/j."
+                            )
                 else:
-                    additional_panels = max(0, required_panel_count - panel_count)
-                    st.warning(
-                        f"Daily production is insufficient. At least "
-                        f"{required_panel_count} panels are estimated to cover "
-                        f"{total_consumption:.2f} kWh/day "
-                        f"({additional_panels} additional panel(s) from your current selection)."
-                    )
+                    st.info("Ajoutez des équipements pour voir leur autonomie.")
 
-            # Visualization
-            fig = px.bar(
-                results_df,
-                x="Appliance",
-                y="Autonomy Days",
-                color="Autonomy Days",
-                labels={"Autonomy Days": "Days of Autonomy"},
-                title="Autonomy Duration by Appliance",
-                color_continuous_scale="RdYlGn"
-            )
-            st.plotly_chart(fig, use_container_width=True)
+        with chart_col:
+            st.markdown("#### 📈 Autonomie par équipement")
+            if selected_appliances:
+                fig = px.bar(
+                    results_df,
+                    x="Appliance",
+                    y="Autonomy Days",
+                    color="Autonomy Days",
+                    labels={"Autonomy Days": "Days of Autonomy"},
+                    title="Autonomy Duration by Appliance",
+                    color_continuous_scale="RdYlGn",
+                )
+                st.plotly_chart(fig, use_container_width=True)
+            else:
+                st.info("Le graphique apparaîtra après la sélection d’équipements.")
 
 
 if __name__ == '__main__':
