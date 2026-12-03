@@ -1,6 +1,9 @@
 .venv
 .env
 data/*
+!data/exports/
+data/exports/*
+!data/exports/.gitkeep
 .streamlit/secrets.toml
 cache/
 pandasai.log

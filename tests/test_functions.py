@@ -70,6 +70,27 @@ def test_get_sends_api_key_and_query_params(mocker):
     response.raise_for_status.assert_called_once_with()
 
 
+def test_download_csv_sends_api_key_and_returns_raw_content(mocker):
+    response = mocker.Mock()
+    response.content = b"Date;Region\n2026-12-03;Paris\n"
+    mock_get = mocker.patch(
+        "weatherdashboard.functions.api_client.requests.get",
+        return_value=response,
+    )
+    client = APIClient("https://api.example.com", "test-key")
+
+    result = client.download_csv("/csv-exports/weather", params={"days": 7})
+
+    assert result == response.content
+    mock_get.assert_called_once_with(
+        "https://api.example.com/csv-exports/weather",
+        params={"days": 7},
+        headers={"X-API-Key": "test-key"},
+        timeout=30,
+    )
+    response.raise_for_status.assert_called_once_with()
+
+
 @pytest.mark.parametrize(
     ("request_error", "message"),
     [
